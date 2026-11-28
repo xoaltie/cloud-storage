@@ -30,19 +30,28 @@ public class ResourceService {
         Objects.requireNonNull(userId, "User id must not be null");
         Objects.requireNonNull(path, "Path must not be null");
 
+        String normalizedPath = normalizeDirectoryPath(path);
+
         List<Resource> resources;
-        String[] pathSegments = path.split("/");
+        String[] pathSegments = normalizedPath.split("/");
         if (pathSegments.length == 0) {
             resources = resourceRepository.findByUserIdAndParentIsNull(userId);
         } else {
             Resource directory = resourceRepository.findResource(userId, pathSegments)
                     .filter(resource -> resource.getType() == ResourceType.DIRECTORY)
-                    .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(path)));
+                    .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(normalizedPath)));
 
             resources = resourceRepository.findByUserIdAndParentId(userId, directory.getId());
         }
 
         return mapper.toDtoList(resources, resolvePathsByParentId(resources));
+    }
+
+    private String normalizeDirectoryPath(String path) {
+        if (!path.endsWith("/")) {
+            path += "/";
+        }
+        return path;
     }
 
     private Map<Long, String> resolvePathsByParentId(List<Resource> resources) {
