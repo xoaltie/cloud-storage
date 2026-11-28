@@ -1,0 +1,69 @@
+package com.github.xoaltie.cloudstorage.service;
+
+import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
+import com.github.xoaltie.cloudstorage.entity.Resource;
+import com.github.xoaltie.cloudstorage.entity.ResourceType;
+import com.github.xoaltie.cloudstorage.exception.ResourceNotFoundException;
+import com.github.xoaltie.cloudstorage.mapper.ResourceMapper;
+import com.github.xoaltie.cloudstorage.repository.ResourceRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+@Service
+public class ResourceService {
+    private final ResourceRepository resourceRepository;
+    private final ResourceMapper mapper;
+
+    public ResourceService(ResourceRepository resourceRepository, ResourceMapper mapper) {
+        this.resourceRepository = resourceRepository;
+        this.mapper = mapper;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ResourceResponseDto> findDirectoryDirectContents(Long userId, String path) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(path, "Path must not be null");
+
+        List<Resource> resources;
+        String[] pathSegments = path.split("/");
+        if (pathSegments.length == 0) {
+            resources = resourceRepository.findByUserIdAndParentIsNull(userId);
+        } else {
+            Resource directory = resourceRepository.findResource(userId, pathSegments)
+                    .filter(resource -> resource.getType() == ResourceType.DIRECTORY)
+                    .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(path)));
+
+            resources = resourceRepository.findByUserIdAndParentId(userId, directory.getId());
+        }
+
+        return mapper.toDtoList(resources, resolvePathsByParentId(resources));
+    }
+
+    private Map<Long, String> resolvePathsByParentId(List<Resource> resources) {
+        Map<Long, String> pathsByParentId = new HashMap<>();
+
+        for (Resource resource : resources) {
+            if (resource.getParent() == null || pathsByParentId.containsKey(resource.getParent().getId())) {
+                continue;
+            }
+
+            List<String> segments = new ArrayList<>();
+            Resource parent = resource.getParent();
+            while (parent != null) {
+                segments.add(parent.getName());
+                parent = parent.getParent();
+            }
+
+            String path = String.join("/", segments.reversed()) + "/";
+            pathsByParentId.put(resource.getParent().getId(), path);
+        }
+
+        return pathsByParentId;
+    }
+}
