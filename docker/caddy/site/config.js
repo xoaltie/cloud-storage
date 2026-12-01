@@ -1,5 +1,8 @@
 window.APP_CONFIG = {
 
+    //Отключить обязательную авторизацию на фронте (для локальной разработки)
+    disableAuth: true,
+
     //ссылка на ваш гитхаб репозиторий с проектом
     githubLink: "https://gist.github.com/zhukovsd/1052313b231bb1eebd5b910990ee1050",
 
@@ -83,12 +86,13 @@ window.APP_CONFIG = {
         mapObjectToFrontFormat: (obj) => {
             const isDirectory = obj.type === "DIRECTORY";
             const name = isDirectory && !obj.name.endsWith("/") ? `${obj.name}/` : obj.name;
+            const parentPath = !obj.path || obj.path === "/" ? "" : obj.path;
 
             return {
                 lastModified: null,
                 name: name,
                 size: obj.size,
-                path: obj.path + name, //путь в полном формате необходим для корректной навигации
+                path: parentPath + name, //путь в полном формате необходим для корректной навигации
                 folder: isDirectory // фронт использует простой boolean. Если папка имеет другое название - смените
             }
         },
