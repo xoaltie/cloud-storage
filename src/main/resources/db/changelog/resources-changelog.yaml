@@ -52,8 +52,8 @@ databaseChangeLog:
             referencedColumnNames: id
             referencedTableName: users
             validate: true
-        - addUniqueConstraint:
-            columnNames: parent_id, name
-            constraintName: uk_resources_parent_id_name
-            tableName: resources
-            validate: true
+        - sql:
+            sql: >
+              CREATE UNIQUE INDEX idx_resources_user_id_parent_id_name
+              ON resources (user_id, parent_id, LOWER(name))
+              NULLS NOT DISTINCT;
