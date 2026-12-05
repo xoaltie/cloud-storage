@@ -1,6 +1,8 @@
 package com.github.xoaltie.cloudstorage.controller.handler;
 
 import com.github.xoaltie.cloudstorage.dto.response.ErrorResponseDto;
+import com.github.xoaltie.cloudstorage.exception.InvalidResourcePathException;
+import com.github.xoaltie.cloudstorage.exception.ResourceAlreadyExistsException;
 import com.github.xoaltie.cloudstorage.exception.ResourceNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
@@ -24,9 +26,21 @@ public class GlobalExceptionHandler {
         return new ErrorResponseDto(message);
     }
 
+    @ExceptionHandler(InvalidResourcePathException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ErrorResponseDto handleInvalidResourcePathException(InvalidResourcePathException e) {
+        return new ErrorResponseDto(e.getMessage());
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ErrorResponseDto handleResourceNotFoundException(ResourceNotFoundException e) {
+        return new ErrorResponseDto(e.getMessage());
+    }
+
+    @ExceptionHandler(ResourceAlreadyExistsException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponseDto handleResourceAlreadyExistsException(ResourceAlreadyExistsException e) {
         return new ErrorResponseDto(e.getMessage());
     }
 

@@ -3,13 +3,18 @@ package com.github.xoaltie.cloudstorage.service;
 import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
 import com.github.xoaltie.cloudstorage.entity.Resource;
 import com.github.xoaltie.cloudstorage.entity.ResourceType;
+import com.github.xoaltie.cloudstorage.exception.InvalidResourcePathException;
+import com.github.xoaltie.cloudstorage.exception.ResourceAlreadyExistsException;
 import com.github.xoaltie.cloudstorage.exception.ResourceNotFoundException;
 import com.github.xoaltie.cloudstorage.mapper.ResourceMapper;
 import com.github.xoaltie.cloudstorage.repository.ResourceRepository;
+import com.github.xoaltie.cloudstorage.util.DatabaseExceptionUtils;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +50,48 @@ public class ResourceService {
         }
 
         return mapper.toDtoList(resources, resolvePathsByParentId(resources));
+    }
+
+    @Transactional
+    public ResourceResponseDto createDirectory(Long userId, String path) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(path, "Path must not be null");
+
+        String normalizedPath = normalizeDirectoryPath(path);
+
+        String[] pathSegments = normalizedPath.split("/");
+        if (pathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(normalizedPath));
+        }
+
+        String[] parentPathSegments = Arrays.copyOf(pathSegments, pathSegments.length - 1);
+        Resource parentDirectory;
+        if (parentPathSegments.length == 0) {
+            parentDirectory = null;
+        } else {
+            parentDirectory = resourceRepository.findResource(userId, parentPathSegments)
+                    .filter(resource -> resource.getType() == ResourceType.DIRECTORY)
+                    .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(String.join("/", parentPathSegments) + "/")));
+        }
+
+        Resource newDirectory;
+        try {
+            newDirectory = resourceRepository.save(new Resource(
+                    pathSegments[pathSegments.length - 1],
+                    ResourceType.DIRECTORY,
+                    null,
+                    parentDirectory,
+                    userId
+            ));
+        } catch (DataIntegrityViolationException e) {
+            if (DatabaseExceptionUtils.isUniqueViolation(e)) {
+                throw new ResourceAlreadyExistsException("Resource '%s' already exists".formatted(normalizedPath));
+            }
+            throw e;
+        }
+
+
+        return mapper.toDto(newDirectory, resolvePathsByParentId(List.of(newDirectory)));
     }
 
     private String normalizeDirectoryPath(String path) {

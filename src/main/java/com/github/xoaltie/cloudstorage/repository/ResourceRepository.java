@@ -39,4 +39,6 @@ public interface ResourceRepository extends Repository<Resource, Long> {
     List<Resource> findByUserIdAndParentIsNull(Long userId);
 
     List<Resource> findByUserIdAndParentId(Long userId, Long parentId);
+
+    Resource save(Resource resource);
 }

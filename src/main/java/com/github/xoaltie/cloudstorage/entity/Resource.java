@@ -39,4 +39,12 @@ public class Resource {
 
     protected Resource() {
     }
+
+    public Resource(String name, ResourceType type, Long size, Resource parent, Long userId) {
+        this.name = name;
+        this.type = type;
+        this.size = size;
+        this.parent = parent;
+        this.userId = userId;
+    }
 }
