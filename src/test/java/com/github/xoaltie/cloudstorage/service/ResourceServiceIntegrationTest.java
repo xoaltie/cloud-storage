@@ -2,8 +2,12 @@ package com.github.xoaltie.cloudstorage.service;
 
 import com.github.xoaltie.cloudstorage.TestcontainersConfiguration;
 import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
+import com.github.xoaltie.cloudstorage.entity.Resource;
 import com.github.xoaltie.cloudstorage.entity.ResourceType;
+import com.github.xoaltie.cloudstorage.exception.InvalidResourcePathException;
+import com.github.xoaltie.cloudstorage.exception.ResourceAlreadyExistsException;
 import com.github.xoaltie.cloudstorage.exception.ResourceNotFoundException;
+import com.github.xoaltie.cloudstorage.repository.ResourceRepository;
 import net.datafaker.Faker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +30,8 @@ class ResourceServiceIntegrationTest {
     private JdbcClient jdbcClient;
     @Autowired
     private ResourceService service;
+    @Autowired
+    private ResourceRepository resourceRepository;
 
     @BeforeEach
     void setUp() {
@@ -85,6 +91,67 @@ class ResourceServiceIntegrationTest {
         assertThatThrownBy(() -> service.findDirectoryDirectContents(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
     }
 
+    @Test
+    void shouldThrowInvalidResourcePathExceptionWhenPathIsRoot() {
+        Long userId = seedUser();
+
+        assertThatThrownBy(() -> service.createDirectory(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
+    }
+
+    @Test
+    void shouldThrowResourceNotFoundExceptionWhenParentDirectoryDoesNotExist() {
+        Long userId = seedUser();
+        seedResources(userId);
+
+        assertThatThrownBy(() -> service.createDirectory(userId, "folder/test1/")).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void shouldCreateDirectoryInRoot() {
+        Long userId = seedUser();
+        String[] pathSegments = {"folder"};
+        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "folder", null, ResourceType.DIRECTORY);
+
+        assertThat(service.createDirectory(userId, "folder/")).isEqualTo(expectedResourceDto);
+        assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
+            assertThat(resource.getId()).isNotNull();
+            assertThat(resource.getName()).isEqualTo("folder");
+            assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
+            assertThat(resource.getSize()).isNull();
+            assertThat(resource.getParent()).isNull();
+            assertThat(resource.getUserId()).isEqualTo(userId);
+        });
+    }
+
+    @Test
+    void shouldCreateDirectoryInNestedDirectory() {
+        Long userId = seedUser();
+        Resource parentDirectory = seedDirectory("folder", null, userId);
+        String[] pathSegments = {"folder", "test_folder"};
+        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("folder/", "test_folder", null, ResourceType.DIRECTORY);
+
+        assertThat(service.createDirectory(userId, "folder/test_folder/")).isEqualTo(expectedResourceDto);
+        assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
+            assertThat(resource.getId()).isNotNull();
+            assertThat(resource.getName()).isEqualTo("test_folder");
+            assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
+            assertThat(resource.getSize()).isNull();
+            assertThat(resource.getUserId()).isEqualTo(userId);
+            assertThat(resource.getParent())
+                    .isNotNull()
+                    .extracting(Resource::getId)
+                    .isEqualTo(parentDirectory.getId());
+        });
+    }
+
+    @Test
+    void shouldThrowResourceAlreadyExistsExceptionWhenDirectoryAlreadyExists() {
+        Long userId = seedUser();
+        seedResources(userId);
+
+        assertThatThrownBy(() -> service.createDirectory(userId, "documents")).isInstanceOf(ResourceAlreadyExistsException.class);
+    }
+
     private Long seedUser() {
         String username = faker.expression("#{Credentials.username}#{letterify '####'}");
         String password = faker.credentials().password();
@@ -101,42 +168,19 @@ class ResourceServiceIntegrationTest {
     }
 
     private void seedResources(Long userId) {
-        Long documentsId = seedDirectory("Documents", null, userId);
+        Resource documents = seedDirectory("Documents", null, userId);
         seedFile("schema.sql", 15360L, null, userId);
-        seedFile("readme.md", 2048L, documentsId, userId);
-        seedDirectory("Personal", documentsId, userId);
+        seedFile("readme.md", 2048L, documents, userId);
+        seedDirectory("Personal", documents, userId);
     }
 
-    private void seedFile(String name, Long size, Long parentId, Long userId) {
-        ResourceType type = ResourceType.FILE;
-        String sql = """
-                        INSERT INTO resources (name, type, size, parent_id, user_id)
-                        VALUES (:name, :type, :size, :parent_id, :user_id)
-                """;
-        jdbcClient.sql(sql)
-                .param("name", name)
-                .param("type", type.name())
-                .param("size", size)
-                .param("parent_id", parentId)
-                .param("user_id", userId)
-                .update();
+    private Resource seedFile(String name, Long size, Resource parent, Long userId) {
+        Resource newResource = new Resource(name, ResourceType.FILE, size, parent, userId);
+        return resourceRepository.save(newResource);
     }
 
-    private Long seedDirectory(String name, Long parentId, Long userId) {
-        ResourceType type = ResourceType.DIRECTORY;
-        Long size = null;
-        String sql = """
-                        INSERT INTO resources (name, type, size, parent_id, user_id)
-                        VALUES (:name, :type, :size, :parent_id, :user_id)
-                        RETURNING id
-                """;
-        return jdbcClient.sql(sql)
-                .param("name", name)
-                .param("type", type.name())
-                .param("size", size)
-                .param("parent_id", parentId)
-                .param("user_id", userId)
-                .query(Long.class)
-                .single();
+    private Resource seedDirectory(String name, Resource parent, Long userId) {
+        Resource newResource = new Resource(name, ResourceType.DIRECTORY, null, parent, userId);
+        return resourceRepository.save(newResource);
     }
 }
