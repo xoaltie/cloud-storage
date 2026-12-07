@@ -223,6 +223,39 @@ class ResourceServiceIntegrationTest {
         }
     }
 
+    @Nested
+    class Search {
+        @Test
+        void shouldReturnResourcesWhenNameContainsQuery() {
+            Long userId = seedUser();
+            seedResources(userId);
+            List<ResourceResponseDto> expectedResources = List.of(
+                    new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
+                    new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE)
+            );
+
+            assertThat(service.search(userId, "me")).containsExactlyInAnyOrderElementsOf(expectedResources);
+        }
+
+        @Test
+        void shouldReturnEmptyListWhenQueryDoesNotMatch() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThat(service.search(userId, "folder")).isEmpty();
+        }
+
+        @Test
+        void shouldReturnEmptyListWhenResourceBelongsToAnotherUser() {
+            Long firstUserId = seedUser();
+            seedResources(firstUserId);
+            Long secondUserId = seedUser();
+            seedFile("testfile.txt", 142L, null, secondUserId);
+
+            assertThat(service.search(firstUserId, "testfile")).isEmpty();
+        }
+    }
+
     private Long seedUser() {
         String username = faker.expression("#{Credentials.username}#{letterify '####'}");
         String password = faker.credentials().password();
