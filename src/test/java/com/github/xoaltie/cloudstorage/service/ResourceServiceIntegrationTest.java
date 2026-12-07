@@ -10,6 +10,7 @@ import com.github.xoaltie.cloudstorage.exception.ResourceNotFoundException;
 import com.github.xoaltie.cloudstorage.repository.ResourceRepository;
 import net.datafaker.Faker;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,178 +40,187 @@ class ResourceServiceIntegrationTest {
                 .update();
     }
 
-    @Test
-    void shouldReturnRootDirectContents() {
-        Long userId = seedUser();
-        seedResources(userId);
-        List<ResourceResponseDto> expectedResources = List.of(
-                new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
-                new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE));
+    @Nested
+    class FindDirectoryDirectContents {
+        @Test
+        void shouldReturnRootDirectContents() {
+            Long userId = seedUser();
+            seedResources(userId);
+            List<ResourceResponseDto> expectedResources = List.of(
+                    new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
+                    new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE));
 
-        assertThat(service.findDirectoryDirectContents(userId, "/")).containsExactlyInAnyOrderElementsOf(expectedResources);
+            assertThat(service.findDirectoryDirectContents(userId, "/")).containsExactlyInAnyOrderElementsOf(expectedResources);
+        }
+
+        @Test
+        void shouldReturnOnlyUserResources() {
+            Long firstUserId = seedUser();
+            Long secondUserId = seedUser();
+            seedResources(firstUserId);
+            seedDirectory("temp", null, secondUserId);
+            List<ResourceResponseDto> expectedResources = List.of(
+                    new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
+                    new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE));
+
+            assertThat(service.findDirectoryDirectContents(firstUserId, "/")).containsExactlyInAnyOrderElementsOf(expectedResources);
+        }
+
+        @Test
+        void shouldReturnDirectContentsWhenDirectoryIsNested() {
+            Long userId = seedUser();
+            seedResources(userId);
+            List<ResourceResponseDto> expectedResources = List.of(
+                    new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE),
+                    new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY)
+            );
+
+            assertThat(service.findDirectoryDirectContents(userId, "documents/")).containsExactlyInAnyOrderElementsOf(expectedResources);
+        }
+
+        @Test
+        void shouldReturnEmptyListWhenDirectoryIsEmpty() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThat(service.findDirectoryDirectContents(userId, "documents/personal/")).isEmpty();
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenDirectoryDoesNotExist() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.findDirectoryDirectContents(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
+        }
     }
 
-    @Test
-    void shouldReturnOnlyUserResources() {
-        Long firstUserId = seedUser();
-        Long secondUserId = seedUser();
-        seedResources(firstUserId);
-        seedDirectory("temp", null, secondUserId);
-        List<ResourceResponseDto> expectedResources = List.of(
-                new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
-                new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE));
+    @Nested
+    class CreateDirectory {
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenPathIsRoot() {
+            Long userId = seedUser();
 
-        assertThat(service.findDirectoryDirectContents(firstUserId, "/")).containsExactlyInAnyOrderElementsOf(expectedResources);
+            assertThatThrownBy(() -> service.createDirectory(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenParentDirectoryDoesNotExist() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.createDirectory(userId, "folder/test1/")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldCreateDirectoryInRoot() {
+            Long userId = seedUser();
+            String[] pathSegments = {"folder"};
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "folder", null, ResourceType.DIRECTORY);
+
+            assertThat(service.createDirectory(userId, "folder/")).isEqualTo(expectedResourceDto);
+            assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("folder");
+                assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
+                assertThat(resource.getSize()).isNull();
+                assertThat(resource.getParent()).isNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+            });
+        }
+
+        @Test
+        void shouldCreateDirectoryInNestedDirectory() {
+            Long userId = seedUser();
+            Resource parentDirectory = seedDirectory("folder", null, userId);
+            String[] pathSegments = {"folder", "test_folder"};
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("folder/", "test_folder", null, ResourceType.DIRECTORY);
+
+            assertThat(service.createDirectory(userId, "folder/test_folder/")).isEqualTo(expectedResourceDto);
+            assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("test_folder");
+                assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
+                assertThat(resource.getSize()).isNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+                assertThat(resource.getParent())
+                        .isNotNull()
+                        .extracting(Resource::getId)
+                        .isEqualTo(parentDirectory.getId());
+            });
+        }
+
+        @Test
+        void shouldThrowResourceAlreadyExistsExceptionWhenDirectoryAlreadyExists() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.createDirectory(userId, "documents")).isInstanceOf(ResourceAlreadyExistsException.class);
+        }
     }
 
-    @Test
-    void shouldReturnDirectContentsWhenDirectoryIsNested() {
-        Long userId = seedUser();
-        seedResources(userId);
-        List<ResourceResponseDto> expectedResources = List.of(
-                new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE),
-                new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY)
-        );
+    @Nested
+    class Find {
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenPathIsRoot() {
+            Long userId = seedUser();
 
-        assertThat(service.findDirectoryDirectContents(userId, "documents/")).containsExactlyInAnyOrderElementsOf(expectedResources);
-    }
+            assertThatThrownBy(() -> service.find(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
+        }
 
-    @Test
-    void shouldReturnEmptyListWhenDirectoryIsEmpty() {
-        Long userId = seedUser();
-        seedResources(userId);
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceDoesNotExist() {
+            Long userId = seedUser();
+            seedResources(userId);
 
-        assertThat(service.findDirectoryDirectContents(userId, "documents/personal/")).isEmpty();
-    }
+            assertThatThrownBy(() -> service.find(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
+        }
 
-    @Test
-    void shouldThrowResourceNotFoundExceptionWhenDirectoryDoesNotExist() {
-        Long userId = seedUser();
-        seedResources(userId);
+        @Test
+        void shouldReturnFileInRoot() {
+            Long userId = seedUser();
+            seedResources(userId);
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE);
 
-        assertThatThrownBy(() -> service.findDirectoryDirectContents(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
-    }
+            assertThat(service.find(userId, "schema.sql")).isEqualTo(expectedResourceDto);
+        }
 
-    @Test
-    void shouldThrowInvalidResourcePathExceptionWhenPathIsRoot() {
-        Long userId = seedUser();
+        @Test
+        void shouldReturnDirectoryInRoot() {
+            Long userId = seedUser();
+            seedResources(userId);
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY);
 
-        assertThatThrownBy(() -> service.createDirectory(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
-    }
+            assertThat(service.find(userId, "documents/")).isEqualTo(expectedResourceDto);
+        }
 
-    @Test
-    void shouldThrowResourceNotFoundExceptionWhenParentDirectoryDoesNotExist() {
-        Long userId = seedUser();
-        seedResources(userId);
+        @Test
+        void shouldReturnFileInNestedDirectory() {
+            Long userId = seedUser();
+            seedResources(userId);
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE);
 
-        assertThatThrownBy(() -> service.createDirectory(userId, "folder/test1/")).isInstanceOf(ResourceNotFoundException.class);
-    }
+            assertThat(service.find(userId, "documents/readme.md")).isEqualTo(expectedResourceDto);
+        }
 
-    @Test
-    void shouldCreateDirectoryInRoot() {
-        Long userId = seedUser();
-        String[] pathSegments = {"folder"};
-        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "folder", null, ResourceType.DIRECTORY);
+        @Test
+        void shouldReturnDirectoryInNestedDirectory() {
+            Long userId = seedUser();
+            seedResources(userId);
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY);
 
-        assertThat(service.createDirectory(userId, "folder/")).isEqualTo(expectedResourceDto);
-        assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
-            assertThat(resource.getId()).isNotNull();
-            assertThat(resource.getName()).isEqualTo("folder");
-            assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
-            assertThat(resource.getSize()).isNull();
-            assertThat(resource.getParent()).isNull();
-            assertThat(resource.getUserId()).isEqualTo(userId);
-        });
-    }
+            assertThat(service.find(userId, "documents/personal/")).isEqualTo(expectedResourceDto);
+        }
 
-    @Test
-    void shouldCreateDirectoryInNestedDirectory() {
-        Long userId = seedUser();
-        Resource parentDirectory = seedDirectory("folder", null, userId);
-        String[] pathSegments = {"folder", "test_folder"};
-        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("folder/", "test_folder", null, ResourceType.DIRECTORY);
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
+            Long firstUserId = seedUser();
+            seedResources(firstUserId);
+            Long secondUserId = seedUser();
+            seedFile("testfile.txt", 142L, null, secondUserId);
 
-        assertThat(service.createDirectory(userId, "folder/test_folder/")).isEqualTo(expectedResourceDto);
-        assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
-            assertThat(resource.getId()).isNotNull();
-            assertThat(resource.getName()).isEqualTo("test_folder");
-            assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
-            assertThat(resource.getSize()).isNull();
-            assertThat(resource.getUserId()).isEqualTo(userId);
-            assertThat(resource.getParent())
-                    .isNotNull()
-                    .extracting(Resource::getId)
-                    .isEqualTo(parentDirectory.getId());
-        });
-    }
-
-    @Test
-    void shouldThrowResourceAlreadyExistsExceptionWhenDirectoryAlreadyExists() {
-        Long userId = seedUser();
-        seedResources(userId);
-
-        assertThatThrownBy(() -> service.createDirectory(userId, "documents")).isInstanceOf(ResourceAlreadyExistsException.class);
-    }
-
-    @Test
-    void shouldThrowInvalidResourcePathExceptionWhenFindingRoot() {
-        Long userId = seedUser();
-
-        assertThatThrownBy(() -> service.find(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
-    }
-
-    @Test
-    void shouldThrowResourceNotFoundExceptionWhenResourceDoesNotExist() {
-        Long userId = seedUser();
-        seedResources(userId);
-
-        assertThatThrownBy(() -> service.find(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
-    }
-
-    @Test
-    void shouldReturnFileInRoot() {
-        Long userId = seedUser();
-        seedResources(userId);
-        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE);
-
-        assertThat(service.find(userId, "schema.sql")).isEqualTo(expectedResourceDto);
-    }
-
-    @Test
-    void shouldReturnDirectoryInRoot() {
-        Long userId = seedUser();
-        seedResources(userId);
-        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY);
-
-        assertThat(service.find(userId, "documents/")).isEqualTo(expectedResourceDto);
-    }
-
-    @Test
-    void shouldReturnFileInNestedDirectory() {
-        Long userId = seedUser();
-        seedResources(userId);
-        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE);
-
-        assertThat(service.find(userId, "documents/readme.md")).isEqualTo(expectedResourceDto);
-    }
-
-    @Test
-    void shouldReturnDirectoryInNestedDirectory() {
-        Long userId = seedUser();
-        seedResources(userId);
-        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY);
-
-        assertThat(service.find(userId, "documents/personal/")).isEqualTo(expectedResourceDto);
-    }
-
-    @Test
-    void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
-        Long firstUserId = seedUser();
-        seedResources(firstUserId);
-        Long secondUserId = seedUser();
-        seedFile("testfile.txt", 142L, null, secondUserId);
-
-        assertThatThrownBy(() -> service.find(firstUserId, "testfile.txt")).isInstanceOf(ResourceNotFoundException.class);
+            assertThatThrownBy(() -> service.find(firstUserId, "testfile.txt")).isInstanceOf(ResourceNotFoundException.class);
+        }
     }
 
     private Long seedUser() {
