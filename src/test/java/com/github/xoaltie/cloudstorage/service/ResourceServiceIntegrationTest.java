@@ -152,6 +152,67 @@ class ResourceServiceIntegrationTest {
         assertThatThrownBy(() -> service.createDirectory(userId, "documents")).isInstanceOf(ResourceAlreadyExistsException.class);
     }
 
+    @Test
+    void shouldThrowInvalidResourcePathExceptionWhenFindingRoot() {
+        Long userId = seedUser();
+
+        assertThatThrownBy(() -> service.find(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
+    }
+
+    @Test
+    void shouldThrowResourceNotFoundExceptionWhenResourceDoesNotExist() {
+        Long userId = seedUser();
+        seedResources(userId);
+
+        assertThatThrownBy(() -> service.find(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void shouldReturnFileInRoot() {
+        Long userId = seedUser();
+        seedResources(userId);
+        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE);
+
+        assertThat(service.find(userId, "schema.sql")).isEqualTo(expectedResourceDto);
+    }
+
+    @Test
+    void shouldReturnDirectoryInRoot() {
+        Long userId = seedUser();
+        seedResources(userId);
+        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY);
+
+        assertThat(service.find(userId, "documents/")).isEqualTo(expectedResourceDto);
+    }
+
+    @Test
+    void shouldReturnFileInNestedDirectory() {
+        Long userId = seedUser();
+        seedResources(userId);
+        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE);
+
+        assertThat(service.find(userId, "documents/readme.md")).isEqualTo(expectedResourceDto);
+    }
+
+    @Test
+    void shouldReturnDirectoryInNestedDirectory() {
+        Long userId = seedUser();
+        seedResources(userId);
+        ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY);
+
+        assertThat(service.find(userId, "documents/personal/")).isEqualTo(expectedResourceDto);
+    }
+
+    @Test
+    void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
+        Long firstUserId = seedUser();
+        seedResources(firstUserId);
+        Long secondUserId = seedUser();
+        seedFile("testfile.txt", 142L, null, secondUserId);
+
+        assertThatThrownBy(() -> service.find(firstUserId, "testfile.txt")).isInstanceOf(ResourceNotFoundException.class);
+    }
+
     private Long seedUser() {
         String username = faker.expression("#{Credentials.username}#{letterify '####'}");
         String password = faker.credentials().password();
