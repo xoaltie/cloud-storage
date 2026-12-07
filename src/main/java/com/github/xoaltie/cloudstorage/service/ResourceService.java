@@ -110,6 +110,16 @@ public class ResourceService {
         return mapper.toDto(resource, resolvePathsByParentId(List.of(resource)));
     }
 
+    @Transactional(readOnly = true)
+    public List<ResourceResponseDto> search(Long userId, String query) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(query, "Query must not be null");
+
+        List<Resource> resources = resourceRepository.findByUserIdAndNameContainingIgnoreCase(userId, query);
+
+        return mapper.toDtoList(resources, resolvePathsByParentId(resources));
+    }
+
     private String normalizeDirectoryPath(String path) {
         if (!path.endsWith("/")) {
             path += "/";

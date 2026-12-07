@@ -40,5 +40,7 @@ public interface ResourceRepository extends Repository<Resource, Long> {
 
     List<Resource> findDirectChildrenByUserIdAndParentId(Long userId, Long parentId);
 
+    List<Resource> findByUserIdAndNameContainingIgnoreCase(Long userId, String name);
+
     Resource save(Resource resource);
 }
