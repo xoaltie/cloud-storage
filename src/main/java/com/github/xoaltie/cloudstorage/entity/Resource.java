@@ -12,10 +12,12 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
+import org.hibernate.annotations.BatchSize;
 
 @Entity
 @Table(name = "resources")
 @Getter
+@BatchSize(size = 50)
 public class Resource {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
