@@ -94,6 +94,22 @@ public class ResourceService {
         return mapper.toDto(newDirectory, resolvePathsByParentId(List.of(newDirectory)));
     }
 
+    @Transactional(readOnly = true)
+    public ResourceResponseDto find(Long userId, String path) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(path, "Path must not be null");
+
+        String[] pathSegments = path.split("/");
+        if (pathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(path));
+        }
+
+        Resource resource = resourceRepository.findResource(userId, pathSegments)
+                .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(path)));
+
+        return mapper.toDto(resource, resolvePathsByParentId(List.of(resource)));
+    }
+
     private String normalizeDirectoryPath(String path) {
         if (!path.endsWith("/")) {
             path += "/";

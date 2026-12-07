@@ -1,0 +1,11 @@
+package com.github.xoaltie.cloudstorage.dto.request;
+
+import com.github.xoaltie.cloudstorage.validation.Path;
+import jakarta.validation.constraints.NotBlank;
+
+public record ResourceFindRequestDto(
+        @NotBlank
+        @Path
+        String path
+) {
+}
