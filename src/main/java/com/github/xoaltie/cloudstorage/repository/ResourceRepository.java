@@ -36,9 +36,9 @@ public interface ResourceRepository extends Repository<Resource, Long> {
     @NativeQuery(value = FIND_RESOURCE_QUERY)
     Optional<Resource> findResource(@Param("userId") Long userId, @Param("pathSegments") String[] pathSegments);
 
-    List<Resource> findByUserIdAndParentIsNull(Long userId);
+    List<Resource> findDirectChildrenByUserIdAndParentIsNull(Long userId);
 
-    List<Resource> findByUserIdAndParentId(Long userId, Long parentId);
+    List<Resource> findDirectChildrenByUserIdAndParentId(Long userId, Long parentId);
 
     Resource save(Resource resource);
 }

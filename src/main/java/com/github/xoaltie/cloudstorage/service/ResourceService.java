@@ -40,13 +40,13 @@ public class ResourceService {
         List<Resource> resources;
         String[] pathSegments = normalizedPath.split("/");
         if (pathSegments.length == 0) {
-            resources = resourceRepository.findByUserIdAndParentIsNull(userId);
+            resources = resourceRepository.findDirectChildrenByUserIdAndParentIsNull(userId);
         } else {
             Resource directory = resourceRepository.findResource(userId, pathSegments)
                     .filter(resource -> resource.getType() == ResourceType.DIRECTORY)
                     .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(normalizedPath)));
 
-            resources = resourceRepository.findByUserIdAndParentId(userId, directory.getId());
+            resources = resourceRepository.findDirectChildrenByUserIdAndParentId(userId, directory.getId());
         }
 
         return mapper.toDtoList(resources, resolvePathsByParentId(resources));
