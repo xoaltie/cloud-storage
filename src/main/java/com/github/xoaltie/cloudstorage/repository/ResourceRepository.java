@@ -1,14 +1,14 @@
 package com.github.xoaltie.cloudstorage.repository;
 
 import com.github.xoaltie.cloudstorage.entity.Resource;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.NativeQuery;
-import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
 
-public interface ResourceRepository extends Repository<Resource, Long> {
+public interface ResourceRepository extends JpaRepository<Resource, Long> {
     String FIND_RESOURCE_QUERY = """
             WITH RECURSIVE
                 path_segments AS
@@ -41,6 +41,4 @@ public interface ResourceRepository extends Repository<Resource, Long> {
     List<Resource> findDirectChildrenByUserIdAndParentId(Long userId, Long parentId);
 
     List<Resource> findByUserIdAndNameContainingIgnoreCase(Long userId, String name);
-
-    Resource save(Resource resource);
 }
