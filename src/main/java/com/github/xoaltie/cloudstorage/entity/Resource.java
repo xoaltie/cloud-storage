@@ -12,11 +12,13 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
+import lombok.Setter;
 import org.hibernate.annotations.BatchSize;
 
 @Entity
 @Table(name = "resources")
 @Getter
+@Setter
 @BatchSize(size = 50)
 public class Resource {
     @Id

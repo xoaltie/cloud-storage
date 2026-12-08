@@ -120,6 +120,48 @@ public class ResourceService {
         return mapper.toDtoList(resources, resolvePathsByParentId(resources));
     }
 
+    @Transactional
+    public ResourceResponseDto move(Long userId, String from, String to) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(from, "From path must not be null");
+        Objects.requireNonNull(to, "To path must not be null");
+
+        String[] fromPathSegments = from.split("/");
+        if (fromPathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(from));
+        }
+        String[] toPathSegments = to.split("/");
+        if (toPathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(to));
+        }
+
+        Resource fromResource = resourceRepository.findResource(userId, fromPathSegments)
+                .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(from)));
+
+        if (fromResource.getType() == ResourceType.DIRECTORY
+                && isSubpathIgnoreCase(fromPathSegments, toPathSegments)) {
+            throw new InvalidResourcePathException("Directory '%s' cannot be moved into its own subdirectory '%s'".formatted(from, to));
+        }
+
+        String[] parentToPathSegments = Arrays.copyOf(toPathSegments, toPathSegments.length - 1);
+        String newName = toPathSegments[toPathSegments.length - 1];
+
+        Resource parentResource = resolveOrCreateParentDirectory(userId, parentToPathSegments);
+
+        try {
+            fromResource.setName(newName);
+            fromResource.setParent(parentResource);
+            resourceRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            if (DatabaseExceptionUtils.isUniqueViolation(e)) {
+                throw new ResourceAlreadyExistsException("Resource '%s' already exists".formatted(to));
+            }
+            throw e;
+        }
+
+        return mapper.toDto(fromResource, resolvePathsByParentId(List.of(fromResource)));
+    }
+
     private String normalizeDirectoryPath(String path) {
         if (!path.endsWith("/")) {
             path += "/";
@@ -147,5 +189,38 @@ public class ResourceService {
         }
 
         return pathsByParentId;
+    }
+
+    private boolean isSubpathIgnoreCase(String[] parentPathSegments, String[] targetPathSegments) {
+        if (parentPathSegments.length >= targetPathSegments.length) {
+            return false;
+        }
+
+        for (int i = 0; i < parentPathSegments.length; i++) {
+            if (!parentPathSegments[i].equalsIgnoreCase(targetPathSegments[i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private Resource resolveOrCreateParentDirectory(Long userId, String[] parentToPathSegments) {
+        List<String> parentPathSegments = new ArrayList<>();
+        Resource parentResource = null;
+        for (String pathSegment : parentToPathSegments) {
+            parentPathSegments.add(pathSegment);
+
+            Resource existingResource = resourceRepository.findResource(userId, parentPathSegments.toArray(new String[0])).orElse(null);
+            if (existingResource == null) {
+                parentResource = resourceRepository.save(new Resource(pathSegment, ResourceType.DIRECTORY, null, parentResource, userId));
+            } else if (existingResource.getType() != ResourceType.DIRECTORY) {
+                throw new InvalidResourcePathException("Resource '%s' is not a directory".formatted(String.join("/", parentPathSegments)));
+            } else {
+                parentResource = existingResource;
+            }
+        }
+
+        return parentResource;
     }
 }
