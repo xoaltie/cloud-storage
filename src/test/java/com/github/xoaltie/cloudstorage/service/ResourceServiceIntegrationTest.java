@@ -48,6 +48,7 @@ class ResourceServiceIntegrationTest {
             seedResources(userId);
             List<ResourceResponseDto> expectedResources = List.of(
                     new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
+                    new ResourceResponseDto("/", "videos", null, ResourceType.DIRECTORY),
                     new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE));
 
             assertThat(service.findDirectoryDirectContents(userId, "/")).containsExactlyInAnyOrderElementsOf(expectedResources);
@@ -61,6 +62,7 @@ class ResourceServiceIntegrationTest {
             seedDirectory("temp", null, secondUserId);
             List<ResourceResponseDto> expectedResources = List.of(
                     new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
+                    new ResourceResponseDto("/", "videos", null, ResourceType.DIRECTORY),
                     new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE));
 
             assertThat(service.findDirectoryDirectContents(firstUserId, "/")).containsExactlyInAnyOrderElementsOf(expectedResources);
@@ -256,6 +258,136 @@ class ResourceServiceIntegrationTest {
         }
     }
 
+    @Nested
+    class Move {
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenSourcePathIsRoot() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.move(userId, "/", "documents/")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenTargetPathIsRoot() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.move(userId, "documents/", "/")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenSourceResourceDoesNotExist() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.move(userId, "folder/", "documents/folder/")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenDirectoryIsMovedIntoItsSubdirectory() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.move(userId, "documents/", "documents/personal/documents/")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenParentDirectoryIsFile() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.move(userId, "schema.sql", "videos/pArty.mp4/schema.sql")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowResourceAlreadyExistsExceptionWhenTargetResourceAlreadyExists() {
+            Long userId = seedUser();
+            seedResources(userId);
+
+            assertThatThrownBy(() -> service.move(userId, "schema.sql", "documents/readme.md")).isInstanceOf(ResourceAlreadyExistsException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
+            Long firstUserId = seedUser();
+            seedResources(firstUserId);
+            Long secondUserId = seedUser();
+            seedFile("testfile.txt", 142L, null, secondUserId);
+
+            assertThatThrownBy(() -> service.move(firstUserId, "testfile.txt", "file.txt")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldMoveFileToDirectory() {
+            Long userId = seedUser();
+            seedResources(userId);
+            String[] sourcePathSegments = {"schema.sql"};
+            String[] targetPathSegments = {"documents", "schema.sql"};
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "schema.sql", 15360L, ResourceType.FILE);
+
+            assertThat(service.move(userId, "schema.sql", "documents/schema.sql")).isEqualTo(expectedResourceDto);
+            assertThat(resourceRepository.findResource(userId, sourcePathSegments)).isEmpty();
+            assertThat(resourceRepository.findResource(userId, targetPathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("schema.sql");
+                assertThat(resource.getType()).isEqualTo(ResourceType.FILE);
+                assertThat(resource.getSize()).isEqualTo(15360L);
+                assertThat(resource.getParent()).isNotNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+            });
+        }
+
+        @Test
+        void shouldMoveDirectory() {
+            Long userId = seedUser();
+            seedResources(userId);
+            String[] sourcePathSegments = {"videos"};
+            String[] targetPathSegments = {"documents", "new_videos"};
+            String[] targetChildPathSegments = {"documents", "new_videos", "party.mp4"};
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "new_videos", null, ResourceType.DIRECTORY);
+
+            assertThat(service.move(userId, "videos/", "documents/new_videos/")).isEqualTo(expectedResourceDto);
+            assertThat(resourceRepository.findResource(userId, sourcePathSegments)).isEmpty();
+            assertThat(resourceRepository.findResource(userId, targetPathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("new_videos");
+                assertThat(resource.getType()).isEqualTo(ResourceType.DIRECTORY);
+                assertThat(resource.getSize()).isNull();
+                assertThat(resource.getParent()).isNotNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+            });
+            assertThat(resourceRepository.findResource(userId, targetChildPathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("party.mp4");
+                assertThat(resource.getType()).isEqualTo(ResourceType.FILE);
+                assertThat(resource.getSize()).isEqualTo(4124L);
+                assertThat(resource.getParent()).isNotNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+            });
+        }
+
+        @Test
+        void shouldMoveResourceAndCreateParentDirectories() {
+            Long userId = seedUser();
+            seedResources(userId);
+            String[] sourcePathSegments = {"schema.sql"};
+            String[] targetPathSegments = {"folder", "test", "schema.sql"};
+            ResourceResponseDto expectedResourceDto = new ResourceResponseDto("folder/test/", "schema.sql", 15360L, ResourceType.FILE);
+
+            assertThat(service.move(userId, "schema.sql", "folder/test/schema.sql")).isEqualTo(expectedResourceDto);
+            assertThat(resourceRepository.findResource(userId, sourcePathSegments)).isEmpty();
+            assertThat(resourceRepository.findResource(userId, targetPathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("schema.sql");
+                assertThat(resource.getType()).isEqualTo(ResourceType.FILE);
+                assertThat(resource.getSize()).isEqualTo(15360L);
+                assertThat(resource.getParent()).isNotNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+            });
+        }
+    }
+
     private Long seedUser() {
         String username = faker.expression("#{Credentials.username}#{letterify '####'}");
         String password = faker.credentials().password();
@@ -276,6 +408,10 @@ class ResourceServiceIntegrationTest {
         seedFile("schema.sql", 15360L, null, userId);
         seedFile("readme.md", 2048L, documents, userId);
         seedDirectory("Personal", documents, userId);
+        Resource videos = seedDirectory("videos", null, userId);
+        seedFile("party.mp4", 4124L, videos, userId);
+        Resource chats = seedDirectory("chats", videos, userId);
+        seedFile("daily.log", 53L, chats, userId);
     }
 
     private Resource seedFile(String name, Long size, Resource parent, Long userId) {
