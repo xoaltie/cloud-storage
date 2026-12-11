@@ -115,7 +115,7 @@ public class ResourceService {
         Objects.requireNonNull(userId, "User id must not be null");
         Objects.requireNonNull(query, "Query must not be null");
 
-        List<Resource> resources = resourceRepository.findByUserIdAndNameContainingIgnoreCase(userId, query);
+        List<Resource> resources = resourceRepository.findResourcesByUserIdAndNameContainingIgnoreCase(userId, query);
 
         return mapper.toDtoList(resources, resolvePathsByParentId(resources));
     }
@@ -211,7 +211,11 @@ public class ResourceService {
         for (String pathSegment : parentToPathSegments) {
             parentPathSegments.add(pathSegment);
 
-            Resource existingResource = resourceRepository.findResource(userId, parentPathSegments.toArray(new String[0])).orElse(null);
+            Resource existingResource = resourceRepository.findResourceByUserIdAndParentIdAndNameIgnoreCase(
+                            userId,
+                            parentResource == null ? null : parentResource.getId(),
+                            pathSegment)
+                    .orElse(null);
             if (existingResource == null) {
                 parentResource = resourceRepository.save(new Resource(pathSegment, ResourceType.DIRECTORY, null, parentResource, userId));
             } else if (existingResource.getType() != ResourceType.DIRECTORY) {

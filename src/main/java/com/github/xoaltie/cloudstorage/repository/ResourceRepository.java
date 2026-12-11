@@ -36,9 +36,11 @@ public interface ResourceRepository extends JpaRepository<Resource, Long> {
     @NativeQuery(value = FIND_RESOURCE_QUERY)
     Optional<Resource> findResource(@Param("userId") Long userId, @Param("pathSegments") String[] pathSegments);
 
+    Optional<Resource> findResourceByUserIdAndParentIdAndNameIgnoreCase(Long userId, Long parentId, String name);
+
     List<Resource> findDirectChildrenByUserIdAndParentIsNull(Long userId);
 
     List<Resource> findDirectChildrenByUserIdAndParentId(Long userId, Long parentId);
 
-    List<Resource> findByUserIdAndNameContainingIgnoreCase(Long userId, String name);
+    List<Resource> findResourcesByUserIdAndNameContainingIgnoreCase(Long userId, String name);
 }
