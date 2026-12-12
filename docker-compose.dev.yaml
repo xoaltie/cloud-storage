@@ -36,8 +36,27 @@ services:
       - ./docker/caddy/site:/srv:ro
       - caddy-data:/data
       - caddy-config:/config
+  minio:
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    restart: on-failure:5
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_PASSWORD}
+    healthcheck:
+      test: [ "CMD", "/usr/bin/silo", "healthcheck", "ready" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    volumes:
+      - minio-data:/data
 
 volumes:
   postgres-data:
   caddy-data:
   caddy-config:
+  minio-data:
