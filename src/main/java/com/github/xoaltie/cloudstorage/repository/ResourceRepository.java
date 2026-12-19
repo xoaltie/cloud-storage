@@ -25,7 +25,7 @@ public interface ResourceRepository extends JpaRepository<Resource, Long> {
                               JOIN path_nodes pn ON r.parent_id = pn.id
                      WHERE r.user_id = :userId
                        AND LOWER(r.name) = (SELECT LOWER(ps.segments[pn.depth + 1]) FROM path_segments ps))
-            SELECT r.id, r.name, r.type, r.size, r.parent_id, r.user_id
+            SELECT r.id, r.name, r.type, r.size, r.parent_id, r.user_id, r.object_key
             FROM resources r
                      JOIN path_nodes pn ON r.id = pn.id
                      CROSS JOIN path_segments ps

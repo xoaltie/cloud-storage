@@ -415,12 +415,12 @@ class ResourceServiceIntegrationTest {
     }
 
     private Resource seedFile(String name, Long size, Resource parent, Long userId) {
-        Resource newResource = new Resource(name, ResourceType.FILE, size, parent, userId);
+        Resource newResource = new Resource(name, ResourceType.FILE, size, parent, userId, null);
         return resourceRepository.save(newResource);
     }
 
     private Resource seedDirectory(String name, Resource parent, Long userId) {
-        Resource newResource = new Resource(name, ResourceType.DIRECTORY, null, parent, userId);
+        Resource newResource = new Resource(name, ResourceType.DIRECTORY, null, parent, userId, null);
         return resourceRepository.save(newResource);
     }
 }

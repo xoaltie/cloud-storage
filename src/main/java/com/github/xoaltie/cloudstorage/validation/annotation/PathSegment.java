@@ -1,4 +1,4 @@
-package com.github.xoaltie.cloudstorage.validation;
+package com.github.xoaltie.cloudstorage.validation.annotation;
 
 import jakarta.validation.Constraint;
 import jakarta.validation.OverridesAttribute;

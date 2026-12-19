@@ -3,6 +3,7 @@ package com.github.xoaltie.cloudstorage.controller;
 import com.github.xoaltie.cloudstorage.dto.request.ResourceFindRequestDto;
 import com.github.xoaltie.cloudstorage.dto.request.ResourceMoveRequestDto;
 import com.github.xoaltie.cloudstorage.dto.request.ResourceSearchRequestDto;
+import com.github.xoaltie.cloudstorage.dto.request.ResourceUploadRequestDto;
 import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
 import com.github.xoaltie.cloudstorage.service.ResourceService;
 import org.springframework.http.HttpStatus;
@@ -28,6 +29,12 @@ public class ResourceController {
     @ResponseStatus(HttpStatus.OK)
     public ResourceResponseDto find(@Validated ResourceFindRequestDto dto) {
         return resourceService.find(1L, dto.path());
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<ResourceResponseDto> upload(@Validated ResourceUploadRequestDto dto) {
+        return resourceService.upload(1L, dto.path(), dto.objects());
     }
 
     @GetMapping("/search")

@@ -41,14 +41,18 @@ public class Resource {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    @Column(name = "object_key", unique = true)
+    private String objectKey;
+
     protected Resource() {
     }
 
-    public Resource(String name, ResourceType type, Long size, Resource parent, Long userId) {
+    public Resource(String name, ResourceType type, Long size, Resource parent, Long userId, String objectKey) {
         this.name = name;
         this.type = type;
         this.size = size;
         this.parent = parent;
         this.userId = userId;
+        this.objectKey = objectKey;
     }
 }

@@ -37,7 +37,7 @@ services:
       - caddy-data:/data
       - caddy-config:/config
   minio:
-    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    image: ${MINIO_IMAGE}
     restart: on-failure:5
     ports:
       - "127.0.0.1:9000:9000"
