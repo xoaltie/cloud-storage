@@ -12,6 +12,7 @@ import com.github.xoaltie.cloudstorage.util.DatabaseExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -146,7 +147,7 @@ public class ResourceService {
         String[] parentToPathSegments = Arrays.copyOf(toPathSegments, toPathSegments.length - 1);
         String newName = toPathSegments[toPathSegments.length - 1];
 
-        Resource parentResource = resolveOrCreateParentDirectory(userId, parentToPathSegments);
+        Resource parentResource = resolveOrCreateParentDirectory(userId, null, parentToPathSegments);
 
         try {
             fromResource.setName(newName);
@@ -160,6 +161,19 @@ public class ResourceService {
         }
 
         return mapper.toDto(fromResource, resolvePathsByParentId(List.of(fromResource)));
+    }
+
+    @Transactional
+    public List<ResourceResponseDto> upload(Long userId, String path, List<MultipartFile> objects) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(path, "Path must not be null");
+        Objects.requireNonNull(objects, "Objects must not be null");
+
+        // ограничения в первую очередь выставлены на уровне бд, соответственно считаю правильным сначала вставить метаданные в postgres
+        // если вываливается ошибка - сразу прекращаем дальнейшие операции
+        // если все ок -
+
+        return null;
     }
 
     private String normalizeDirectoryPath(String path) {
@@ -205,9 +219,9 @@ public class ResourceService {
         return true;
     }
 
-    private Resource resolveOrCreateParentDirectory(Long userId, String[] parentToPathSegments) {
+    private Resource resolveOrCreateParentDirectory(Long userId, Resource sourceResource, String[] parentToPathSegments) {
         List<String> parentPathSegments = new ArrayList<>();
-        Resource parentResource = null;
+        Resource parentResource = sourceResource;
         for (String pathSegment : parentToPathSegments) {
             parentPathSegments.add(pathSegment);
 

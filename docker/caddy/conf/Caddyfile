@@ -1,7 +1,12 @@
 localhost {
+    request_body {
+        max_size 110MB
+    }
+
     handle /api/* {
         reverse_proxy host.docker.internal:8080
     }
+
     handle {
         root /srv
         try_files {path} /index.html
