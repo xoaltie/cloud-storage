@@ -121,45 +121,45 @@ public class ResourceService {
     }
 
     @Transactional
-    public ResourceResponseDto move(Long userId, String from, String to) {
+    public ResourceResponseDto move(Long userId, String sourcePath, String targetPath) {
         Objects.requireNonNull(userId, "User id must not be null");
-        Objects.requireNonNull(from, "From path must not be null");
-        Objects.requireNonNull(to, "To path must not be null");
+        Objects.requireNonNull(sourcePath, "Source path must not be null");
+        Objects.requireNonNull(targetPath, "Target path must not be null");
 
-        String[] fromPathSegments = from.split("/");
-        if (fromPathSegments.length == 0) {
-            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(from));
+        String[] sourcePathSegments = sourcePath.split("/");
+        if (sourcePathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(sourcePath));
         }
-        String[] toPathSegments = to.split("/");
-        if (toPathSegments.length == 0) {
-            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(to));
-        }
-
-        Resource fromResource = resourceRepository.findResource(userId, fromPathSegments)
-                .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(from)));
-
-        if (fromResource.getType() == ResourceType.DIRECTORY
-                && isSubpathIgnoreCase(fromPathSegments, toPathSegments)) {
-            throw new InvalidResourcePathException("Directory '%s' cannot be moved into its own subdirectory '%s'".formatted(from, to));
+        String[] targetPathSegments = targetPath.split("/");
+        if (targetPathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(targetPath));
         }
 
-        String[] parentToPathSegments = Arrays.copyOf(toPathSegments, toPathSegments.length - 1);
-        String newName = toPathSegments[toPathSegments.length - 1];
+        Resource resource = resourceRepository.findResource(userId, sourcePathSegments)
+                .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(sourcePath)));
 
-        Resource parentResource = resolveOrCreateParentDirectory(userId, parentToPathSegments);
+        if (resource.getType() == ResourceType.DIRECTORY
+                && isSubpathIgnoreCase(sourcePathSegments, targetPathSegments)) {
+            throw new InvalidResourcePathException("Directory '%s' cannot be moved into its own subdirectory '%s'".formatted(sourcePath, targetPath));
+        }
+
+        String[] targetParentPathSegments = Arrays.copyOf(targetPathSegments, targetPathSegments.length - 1);
+        String targetResourceName = targetPathSegments[targetPathSegments.length - 1];
+
+        Resource targetParentDirectory = resolveOrCreateParentDirectory(userId, targetParentPathSegments);
 
         try {
-            fromResource.setName(newName);
-            fromResource.setParent(parentResource);
+            resource.setName(targetResourceName);
+            resource.setParent(targetParentDirectory);
             resourceRepository.flush();
         } catch (DataIntegrityViolationException e) {
             if (DatabaseExceptionUtils.isUniqueViolation(e)) {
-                throw new ResourceAlreadyExistsException("Resource '%s' already exists".formatted(to));
+                throw new ResourceAlreadyExistsException("Resource '%s' already exists".formatted(targetPath));
             }
             throw e;
         }
 
-        return mapper.toDto(fromResource, resolvePathsByParentId(List.of(fromResource)));
+        return mapper.toDto(resource, resolvePathsByParentId(List.of(resource)));
     }
 
     private String normalizeDirectoryPath(String path) {
