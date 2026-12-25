@@ -1,5 +1,6 @@
 package com.github.xoaltie.cloudstorage.controller;
 
+import com.github.xoaltie.cloudstorage.dto.request.ResourceDeleteRequestDto;
 import com.github.xoaltie.cloudstorage.dto.request.ResourceFindRequestDto;
 import com.github.xoaltie.cloudstorage.dto.request.ResourceMoveRequestDto;
 import com.github.xoaltie.cloudstorage.dto.request.ResourceSearchRequestDto;
@@ -8,6 +9,7 @@ import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
 import com.github.xoaltie.cloudstorage.service.ResourceService;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -47,5 +49,11 @@ public class ResourceController {
     @ResponseStatus(HttpStatus.OK)
     public ResourceResponseDto move(@Validated ResourceMoveRequestDto dto) {
         return resourceService.move(1L, dto.from(), dto.to());
+    }
+
+    @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@Validated ResourceDeleteRequestDto dto) {
+        resourceService.delete(1L, dto.path());
     }
 }

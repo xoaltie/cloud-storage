@@ -38,7 +38,6 @@ public class ResourceService {
         this.s3Repository = s3Repository;
         this.mapper = mapper;
         this.bucketName = s3Properties.buckets().userFiles();
-        ;
     }
 
     @Transactional(readOnly = true)
@@ -233,6 +232,31 @@ public class ResourceService {
         }
 
         return mapper.toDtoList(resources, resolvePathsByParentId(resources));
+    }
+
+    @Transactional
+    public void delete(Long userId, String path) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(path, "Path must not be null");
+
+        String[] pathSegments = path.split("/");
+        if (pathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(path));
+        }
+
+        Resource resource = resourceRepository.findResource(userId, pathSegments)
+                .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(path)));
+
+        if (resource.getType() == ResourceType.FILE) {
+            String objectKey = resource.getObjectKey();
+            resourceRepository.delete(resource);
+            s3Repository.removeObject(bucketName, objectKey);
+            return;
+        }
+
+        List<String> objectKeys = resourceRepository.findSubtreeObjectKeys(userId, resource.getId());
+        resourceRepository.delete(resource);
+        s3Repository.removeObjects(bucketName, objectKeys);
     }
 
     private String normalizeDirectoryPath(String path) {

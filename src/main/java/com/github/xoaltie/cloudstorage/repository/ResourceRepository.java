@@ -32,9 +32,30 @@ public interface ResourceRepository extends JpaRepository<Resource, Long> {
             WHERE r.user_id = :userId
               AND pn.depth = cardinality(ps.segments)
             """;
+    String FIND_SUBTREE_OBJECT_KEYS_QUERY = """
+            WITH RECURSIVE subtree_nodes AS
+                               (SELECT r.id
+                                FROM resources r
+                                WHERE r.user_id = :userId
+                                  AND r.id = :rootId
+                                UNION ALL
+                                SELECT r.id
+                                FROM resources r
+                                         JOIN subtree_nodes sn ON r.parent_id = sn.id
+                                WHERE r.user_id = :userId)
+            SELECT r.object_key
+            FROM resources r
+                     JOIN subtree_nodes sn
+                          ON r.id = sn.id
+            WHERE r.user_id = :userId
+              AND r.object_key IS NOT NULL
+            """;
 
     @NativeQuery(value = FIND_RESOURCE_QUERY)
     Optional<Resource> findResource(@Param("userId") Long userId, @Param("pathSegments") String[] pathSegments);
+
+    @NativeQuery(value = FIND_SUBTREE_OBJECT_KEYS_QUERY)
+    List<String> findSubtreeObjectKeys(@Param("userId") Long userId, @Param("rootId") Long rootId);
 
     Optional<Resource> findResourceByUserIdAndParentIdAndNameIgnoreCase(Long userId, Long parentId, String name);
 
