@@ -1,6 +1,7 @@
 package com.github.xoaltie.cloudstorage.service;
 
 import com.github.xoaltie.cloudstorage.TestcontainersConfiguration;
+import com.github.xoaltie.cloudstorage.config.S3Properties;
 import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
 import com.github.xoaltie.cloudstorage.entity.Resource;
 import com.github.xoaltie.cloudstorage.entity.ResourceType;
@@ -8,6 +9,15 @@ import com.github.xoaltie.cloudstorage.exception.InvalidResourcePathException;
 import com.github.xoaltie.cloudstorage.exception.ResourceAlreadyExistsException;
 import com.github.xoaltie.cloudstorage.exception.ResourceNotFoundException;
 import com.github.xoaltie.cloudstorage.repository.ResourceRepository;
+import com.github.xoaltie.cloudstorage.repository.S3Repository;
+import io.minio.ListObjectsArgs;
+import io.minio.MinioClient;
+import io.minio.RemoveObjectsArgs;
+import io.minio.Result;
+import io.minio.errors.MinioException;
+import io.minio.messages.DeleteRequest;
+import io.minio.messages.DeleteResult;
+import io.minio.messages.Item;
 import net.datafaker.Faker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -16,9 +26,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,14 +45,21 @@ class ResourceServiceIntegrationTest {
     @Autowired
     private JdbcClient jdbcClient;
     @Autowired
+    private MinioClient minioClient;
+    @Autowired
+    private S3Properties s3Properties;
+    @Autowired
     private ResourceService service;
     @Autowired
     private ResourceRepository resourceRepository;
+    @Autowired
+    private S3Repository s3Repository;
 
     @BeforeEach
     void setUp() {
         jdbcClient.sql("TRUNCATE TABLE users, resources RESTART IDENTITY CASCADE")
                 .update();
+        cleanBucket(s3Properties.buckets().userFiles());
     }
 
     @Nested
@@ -45,7 +67,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnRootDirectContents() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             List<ResourceResponseDto> expectedResources = List.of(
                     new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
                     new ResourceResponseDto("/", "videos", null, ResourceType.DIRECTORY),
@@ -58,8 +80,8 @@ class ResourceServiceIntegrationTest {
         void shouldReturnOnlyUserResources() {
             Long firstUserId = seedUser();
             Long secondUserId = seedUser();
-            seedResources(firstUserId);
-            seedDirectory("temp", null, secondUserId);
+            seedResourcesMetadata(firstUserId);
+            seedDirectoryMetadata("temp", null, secondUserId);
             List<ResourceResponseDto> expectedResources = List.of(
                     new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
                     new ResourceResponseDto("/", "videos", null, ResourceType.DIRECTORY),
@@ -71,7 +93,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnDirectContentsWhenDirectoryIsNested() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             List<ResourceResponseDto> expectedResources = List.of(
                     new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE),
                     new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY)
@@ -83,7 +105,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnEmptyListWhenDirectoryIsEmpty() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThat(service.findDirectoryDirectContents(userId, "documents/personal/")).isEmpty();
         }
@@ -91,7 +113,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceNotFoundExceptionWhenDirectoryDoesNotExist() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.findDirectoryDirectContents(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
         }
@@ -109,7 +131,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceNotFoundExceptionWhenParentDirectoryDoesNotExist() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.createDirectory(userId, "folder/test1/")).isInstanceOf(ResourceNotFoundException.class);
         }
@@ -134,7 +156,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldCreateDirectoryInNestedDirectory() {
             Long userId = seedUser();
-            Resource parentDirectory = seedDirectory("folder", null, userId);
+            Resource parentDirectory = seedDirectoryMetadata("folder", null, userId);
             String[] pathSegments = {"folder", "test_folder"};
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("folder/", "test_folder", null, ResourceType.DIRECTORY);
 
@@ -155,7 +177,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceAlreadyExistsExceptionWhenDirectoryAlreadyExists() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.createDirectory(userId, "documents")).isInstanceOf(ResourceAlreadyExistsException.class);
         }
@@ -173,7 +195,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceNotFoundExceptionWhenResourceDoesNotExist() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.find(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
         }
@@ -181,7 +203,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnFileInRoot() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "schema.sql", 15360L, ResourceType.FILE);
 
             assertThat(service.find(userId, "schema.sql")).isEqualTo(expectedResourceDto);
@@ -190,7 +212,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnDirectoryInRoot() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY);
 
             assertThat(service.find(userId, "documents/")).isEqualTo(expectedResourceDto);
@@ -199,7 +221,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnFileInNestedDirectory() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE);
 
             assertThat(service.find(userId, "documents/readme.md")).isEqualTo(expectedResourceDto);
@@ -208,7 +230,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnDirectoryInNestedDirectory() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "Personal", null, ResourceType.DIRECTORY);
 
             assertThat(service.find(userId, "documents/personal/")).isEqualTo(expectedResourceDto);
@@ -217,9 +239,9 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
             Long firstUserId = seedUser();
-            seedResources(firstUserId);
+            seedResourcesMetadata(firstUserId);
             Long secondUserId = seedUser();
-            seedFile("testfile.txt", 142L, null, secondUserId);
+            seedFileMetadata("testfile.txt", 142L, null, secondUserId);
 
             assertThatThrownBy(() -> service.find(firstUserId, "testfile.txt")).isInstanceOf(ResourceNotFoundException.class);
         }
@@ -230,7 +252,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnResourcesWhenNameContainsQuery() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             List<ResourceResponseDto> expectedResources = List.of(
                     new ResourceResponseDto("/", "Documents", null, ResourceType.DIRECTORY),
                     new ResourceResponseDto("Documents/", "readme.md", 2048L, ResourceType.FILE)
@@ -242,7 +264,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnEmptyListWhenQueryDoesNotMatch() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThat(service.search(userId, "folder")).isEmpty();
         }
@@ -250,9 +272,9 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldReturnEmptyListWhenResourceBelongsToAnotherUser() {
             Long firstUserId = seedUser();
-            seedResources(firstUserId);
+            seedResourcesMetadata(firstUserId);
             Long secondUserId = seedUser();
-            seedFile("testfile.txt", 142L, null, secondUserId);
+            seedFileMetadata("testfile.txt", 142L, null, secondUserId);
 
             assertThat(service.search(firstUserId, "testfile")).isEmpty();
         }
@@ -263,7 +285,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowInvalidResourcePathExceptionWhenSourcePathIsRoot() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.move(userId, "/", "documents/")).isInstanceOf(InvalidResourcePathException.class);
         }
@@ -271,7 +293,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowInvalidResourcePathExceptionWhenTargetPathIsRoot() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.move(userId, "documents/", "/")).isInstanceOf(InvalidResourcePathException.class);
         }
@@ -279,7 +301,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceNotFoundExceptionWhenSourceResourceDoesNotExist() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.move(userId, "folder/", "documents/folder/")).isInstanceOf(ResourceNotFoundException.class);
         }
@@ -287,7 +309,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowInvalidResourcePathExceptionWhenDirectoryIsMovedIntoItsSubdirectory() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.move(userId, "documents/", "documents/personal/documents/")).isInstanceOf(InvalidResourcePathException.class);
         }
@@ -295,7 +317,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowInvalidResourcePathExceptionWhenParentDirectoryIsFile() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.move(userId, "schema.sql", "videos/pArty.mp4/schema.sql")).isInstanceOf(InvalidResourcePathException.class);
         }
@@ -303,7 +325,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceAlreadyExistsExceptionWhenTargetResourceAlreadyExists() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
 
             assertThatThrownBy(() -> service.move(userId, "schema.sql", "documents/readme.md")).isInstanceOf(ResourceAlreadyExistsException.class);
         }
@@ -311,9 +333,9 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
             Long firstUserId = seedUser();
-            seedResources(firstUserId);
+            seedResourcesMetadata(firstUserId);
             Long secondUserId = seedUser();
-            seedFile("testfile.txt", 142L, null, secondUserId);
+            seedFileMetadata("testfile.txt", 142L, null, secondUserId);
 
             assertThatThrownBy(() -> service.move(firstUserId, "testfile.txt", "file.txt")).isInstanceOf(ResourceNotFoundException.class);
         }
@@ -321,7 +343,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldMoveFileToDirectory() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             String[] sourcePathSegments = {"schema.sql"};
             String[] targetPathSegments = {"documents", "schema.sql"};
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("Documents/", "schema.sql", 15360L, ResourceType.FILE);
@@ -341,7 +363,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldMoveDirectory() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             String[] sourcePathSegments = {"videos"};
             String[] targetPathSegments = {"documents", "new_videos"};
             String[] targetChildPathSegments = {"documents", "new_videos", "party.mp4"};
@@ -370,7 +392,7 @@ class ResourceServiceIntegrationTest {
         @Test
         void shouldMoveResourceAndCreateParentDirectories() {
             Long userId = seedUser();
-            seedResources(userId);
+            seedResourcesMetadata(userId);
             String[] sourcePathSegments = {"schema.sql"};
             String[] targetPathSegments = {"folder", "test", "schema.sql"};
             ResourceResponseDto expectedResourceDto = new ResourceResponseDto("folder/test/", "schema.sql", 15360L, ResourceType.FILE);
@@ -385,6 +407,157 @@ class ResourceServiceIntegrationTest {
                 assertThat(resource.getParent()).isNotNull();
                 assertThat(resource.getUserId()).isEqualTo(userId);
             });
+        }
+    }
+
+    @Nested
+    class Upload {
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenUploadDirectoryDoesNotExist() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+            List<MultipartFile> uploadObjects = List.of(
+                    new MockMultipartFile("objects", "testfile.txt", "text/plain", "test".getBytes())
+            );
+
+            assertThatThrownBy(() -> service.upload(userId, "folder/", uploadObjects)).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenParentDirectoryIsFile() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+            List<MultipartFile> uploadObjects = List.of(
+                    new MockMultipartFile("objects", "readme.md/testfile.txt", "text/plain", "test".getBytes())
+            );
+
+            assertThatThrownBy(() -> service.upload(userId, "documents/", uploadObjects)).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowResourceAlreadyExistsExceptionWhenUploadResourceExists() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+            List<MultipartFile> uploadObjects = List.of(
+                    new MockMultipartFile("objects", "readme.md", "text/markdown", "test".getBytes())
+            );
+
+            assertThatThrownBy(() -> service.upload(userId, "documents/", uploadObjects)).isInstanceOf(ResourceAlreadyExistsException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenUploadDirectoryBelongsToAnotherUser() {
+            Long firstUserId = seedUser();
+            seedResourcesMetadata(firstUserId);
+            Long secondUserId = seedUser();
+            seedDirectoryMetadata("folder", null, secondUserId);
+            List<MultipartFile> uploadObjects = List.of(
+                    new MockMultipartFile("objects", "readme.md", "text/markdown", "test".getBytes())
+            );
+
+            assertThatThrownBy(() -> service.upload(firstUserId, "folder/", uploadObjects)).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldUploadFileInRoot() {
+            Long userId = seedUser();
+            String userPrefix = "user-%d-files/".formatted(userId);
+            String[] pathSegments = {"testfile.txt"};
+            List<Resource> metadataObject = new ArrayList<>();
+            byte[] content = "test".getBytes();
+            List<MultipartFile> uploadObjects = List.of(
+                    new MockMultipartFile("objects", "testfile.txt", "text/plain", content)
+            );
+            List<ResourceResponseDto> expectedResources = List.of(
+                    new ResourceResponseDto("/", "testfile.txt", (long) content.length, ResourceType.FILE)
+            );
+
+            assertThat(service.upload(userId, "/", uploadObjects)).containsExactlyInAnyOrderElementsOf(expectedResources);
+            assertThat(resourceRepository.findResource(userId, pathSegments)).hasValueSatisfying(resource -> {
+                assertThat(resource.getId()).isNotNull();
+                assertThat(resource.getName()).isEqualTo("testfile.txt");
+                assertThat(resource.getType()).isEqualTo(ResourceType.FILE);
+                assertThat(resource.getSize()).isEqualTo(content.length);
+                assertThat(resource.getParent()).isNull();
+                assertThat(resource.getUserId()).isEqualTo(userId);
+                assertThat(resource.getObjectKey()).isNotNull();
+
+                metadataObject.add(resource);
+            });
+
+            Iterable<Result<Item>> s3Object = listObjects(s3Properties.buckets().userFiles(), userPrefix);
+            List<String> metadataObjectKeys = metadataObject.stream()
+                    .map(Resource::getObjectKey)
+                    .toList();
+            List<String> s3ObjectKeys = StreamSupport.stream(s3Object.spliterator(), false)
+                    .map(itemResult -> {
+                        try {
+                            return itemResult.get().objectName();
+                        } catch (MinioException e) {
+                            throw new RuntimeException(e);
+                        }
+                    })
+                    .toList();
+
+            assertThat(s3ObjectKeys).containsExactlyInAnyOrderElementsOf(metadataObjectKeys);
+        }
+
+        @Test
+        void shouldUploadFilesInDirectory() {
+            Long userId = seedUser();
+            String userPrefix = "user-%d-files/".formatted(userId);
+            List<Resource> metadataObjects = new ArrayList<>();
+            seedResourcesMetadata(userId);
+            List<String[]> pathSegments = List.of(
+                    new String[]{"documents", "testfile.txt"},
+                    new String[]{"documents", "folder1", "testfile.txt"},
+                    new String[]{"documents", "folder2", "testfile.txt"},
+                    new String[]{"documents", "folder1", "folder2", "testfile.txt"}
+            );
+            byte[] content = "test".getBytes();
+            List<MultipartFile> uploadObjects = List.of(
+                    new MockMultipartFile("objects", "testfile.txt", "text/plain", content),
+                    new MockMultipartFile("objects", "folder1/testfile.txt", "text/plain", content),
+                    new MockMultipartFile("objects", "folder2/testfile.txt", "text/plain", content),
+                    new MockMultipartFile("objects", "folder1/folder2/testfile.txt", "text/plain", content)
+            );
+            List<ResourceResponseDto> expectedResources = List.of(
+                    new ResourceResponseDto("Documents/", "testfile.txt", (long) content.length, ResourceType.FILE),
+                    new ResourceResponseDto("Documents/folder1/", "testfile.txt", (long) content.length, ResourceType.FILE),
+                    new ResourceResponseDto("Documents/folder2/", "testfile.txt", (long) content.length, ResourceType.FILE),
+                    new ResourceResponseDto("Documents/folder1/folder2/", "testfile.txt", (long) content.length, ResourceType.FILE)
+            );
+
+            assertThat(service.upload(userId, "documents/", uploadObjects)).containsExactlyInAnyOrderElementsOf(expectedResources);
+            for (String[] pathSegment : pathSegments) {
+                assertThat(resourceRepository.findResource(userId, pathSegment)).hasValueSatisfying(resource -> {
+                    assertThat(resource.getId()).isNotNull();
+                    assertThat(resource.getName()).isEqualTo("testfile.txt");
+                    assertThat(resource.getType()).isEqualTo(ResourceType.FILE);
+                    assertThat(resource.getSize()).isEqualTo(content.length);
+                    assertThat(resource.getParent()).isNotNull();
+                    assertThat(resource.getUserId()).isEqualTo(userId);
+                    assertThat(resource.getObjectKey()).isNotNull();
+
+                    metadataObjects.add(resource);
+                });
+            }
+
+            Iterable<Result<Item>> s3Objects = listObjects(s3Properties.buckets().userFiles(), userPrefix);
+            List<String> metadataObjectKeys = metadataObjects.stream()
+                    .map(Resource::getObjectKey)
+                    .toList();
+            List<String> s3ObjectKeys = StreamSupport.stream(s3Objects.spliterator(), false)
+                    .map(itemResult -> {
+                        try {
+                            return itemResult.get().objectName();
+                        } catch (MinioException e) {
+                            throw new RuntimeException(e);
+                        }
+                    })
+                    .toList();
+
+            assertThat(s3ObjectKeys).containsExactlyInAnyOrderElementsOf(metadataObjectKeys);
         }
     }
 
@@ -403,24 +576,68 @@ class ResourceServiceIntegrationTest {
                 .single();
     }
 
-    private void seedResources(Long userId) {
-        Resource documents = seedDirectory("Documents", null, userId);
-        seedFile("schema.sql", 15360L, null, userId);
-        seedFile("readme.md", 2048L, documents, userId);
-        seedDirectory("Personal", documents, userId);
-        Resource videos = seedDirectory("videos", null, userId);
-        seedFile("party.mp4", 4124L, videos, userId);
-        Resource chats = seedDirectory("chats", videos, userId);
-        seedFile("daily.log", 53L, chats, userId);
+    private void seedResourcesMetadata(Long userId) {
+
+        Resource documents = seedDirectoryMetadata("Documents", null, userId);
+        seedFileMetadata("schema.sql", 15360L, null, userId);
+        seedFileMetadata("readme.md", 2048L, documents, userId);
+        seedDirectoryMetadata("Personal", documents, userId);
+        Resource videos = seedDirectoryMetadata("videos", null, userId);
+        seedFileMetadata("party.mp4", 4124L, videos, userId);
+        Resource chats = seedDirectoryMetadata("chats", videos, userId);
+        seedFileMetadata("daily.log", 53L, chats, userId);
     }
 
-    private Resource seedFile(String name, Long size, Resource parent, Long userId) {
-        Resource newResource = new Resource(name, ResourceType.FILE, size, parent, userId, null);
+    private Resource seedFileMetadata(String name, Long size, Resource parent, Long userId) {
+        String objectKey = "user-%d-files/%s".formatted(userId, UUID.randomUUID());
+        Resource newResource = new Resource(name, ResourceType.FILE, size, parent, userId, objectKey);
         return resourceRepository.save(newResource);
     }
 
-    private Resource seedDirectory(String name, Resource parent, Long userId) {
+    private Resource seedDirectoryMetadata(String name, Resource parent, Long userId) {
         Resource newResource = new Resource(name, ResourceType.DIRECTORY, null, parent, userId, null);
         return resourceRepository.save(newResource);
+    }
+
+    private void cleanBucket(String bucketName) {
+        Iterable<Result<Item>> objects = listObjects(bucketName);
+
+        try {
+            List<DeleteRequest.Object> objectsToDelete = new ArrayList<>();
+            for (Result<Item> object : objects) {
+                objectsToDelete.add(new DeleteRequest.Object(object.get().objectName()));
+            }
+
+            Iterable<Result<DeleteResult.Error>> results = minioClient.removeObjects(
+                    RemoveObjectsArgs
+                            .builder()
+                            .bucket(bucketName)
+                            .objects(objectsToDelete)
+                            .build()
+            );
+            for (Result<DeleteResult.Error> result : results) {
+                DeleteResult.Error error = result.get();
+                if (error != null) {
+                    throw new RuntimeException(error.toString());
+                }
+            }
+        } catch (MinioException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private Iterable<Result<Item>> listObjects(String bucketName, String prefix) {
+        return minioClient.listObjects(
+                ListObjectsArgs
+                        .builder()
+                        .bucket(bucketName)
+                        .prefix(prefix)
+                        .recursive(true)
+                        .build()
+        );
+    }
+
+    private Iterable<Result<Item>> listObjects(String bucketName) {
+        return listObjects(bucketName, null);
     }
 }
