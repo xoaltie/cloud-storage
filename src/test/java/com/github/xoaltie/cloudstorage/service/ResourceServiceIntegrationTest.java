@@ -29,6 +29,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -561,6 +563,97 @@ class ResourceServiceIntegrationTest {
         }
     }
 
+    @Nested
+    class Delete {
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenPathIsRoot() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+
+            assertThatThrownBy(() -> service.delete(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceDoesNotExist() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+
+            assertThatThrownBy(() -> service.delete(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
+            Long firstUserId = seedUser();
+            seedResourcesMetadata(firstUserId);
+            Long secondUserId = seedUser();
+            seedFileMetadata("testfile.txt", 1L, null, secondUserId);
+
+            assertThatThrownBy(() -> service.delete(firstUserId, "testfile.txt")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldDeleteFile() {
+            Long userId = seedUser();
+            String userPrefix = "user-%d-files/".formatted(userId);
+            Resource resource = seedS3File("testfile.txt", 1L, null, userId);
+            String objectKey = resource.getObjectKey();
+            String[] pathSegments = {"testfile.txt"};
+
+            service.delete(userId, "testfile.txt");
+
+            assertThat(resourceRepository.findResource(userId, pathSegments)).isEmpty();
+
+            Iterable<Result<Item>> s3Objects = listObjects(s3Properties.buckets().userFiles(), userPrefix);
+            List<String> s3ObjectKeys = StreamSupport.stream(s3Objects.spliterator(), false)
+                    .map(itemResult -> {
+                        try {
+                            return itemResult.get().objectName();
+                        } catch (MinioException e) {
+                            throw new RuntimeException(e);
+                        }
+                    })
+                    .toList();
+
+            assertThat(s3ObjectKeys).doesNotContain(objectKey);
+        }
+
+        @Test
+        void shouldDeleteDirectoryWithNestedResources() {
+            Long userId = seedUser();
+            String userPrefix = "user-%d-files/".formatted(userId);
+            Resource folder1 = seedDirectoryMetadata("folder1", null, userId);
+            Resource folder2 = seedDirectoryMetadata("folder2", folder1, userId);
+            Resource file1 = seedS3File("testfile.txt", 1L, folder1, userId);
+            Resource file2 = seedS3File("testfile.txt", 1L, folder2, userId);
+            List<String> fileObjectKeys = List.of(file1.getObjectKey(), file2.getObjectKey());
+            List<String[]> deletedPaths = List.of(
+                    new String[]{"folder1"},
+                    new String[]{"folder1", "folder2"},
+                    new String[]{"folder1", "testfile.txt"},
+                    new String[]{"folder1", "folder2", "testfile.txt"}
+            );
+
+            service.delete(userId, "folder1");
+
+            for (String[] path : deletedPaths) {
+                assertThat(resourceRepository.findResource(userId, path)).isEmpty();
+            }
+
+            Iterable<Result<Item>> s3Objects = listObjects(s3Properties.buckets().userFiles(), userPrefix);
+            List<String> s3ObjectKeys = StreamSupport.stream(s3Objects.spliterator(), false)
+                    .map(itemResult -> {
+                        try {
+                            return itemResult.get().objectName();
+                        } catch (MinioException e) {
+                            throw new RuntimeException(e);
+                        }
+                    })
+                    .toList();
+
+            assertThat(s3ObjectKeys).doesNotContainAnyElementsOf(fileObjectKeys);
+        }
+    }
+
     private Long seedUser() {
         String username = faker.expression("#{Credentials.username}#{letterify '####'}");
         String password = faker.credentials().password();
@@ -577,7 +670,6 @@ class ResourceServiceIntegrationTest {
     }
 
     private void seedResourcesMetadata(Long userId) {
-
         Resource documents = seedDirectoryMetadata("Documents", null, userId);
         seedFileMetadata("schema.sql", 15360L, null, userId);
         seedFileMetadata("readme.md", 2048L, documents, userId);
@@ -597,6 +689,16 @@ class ResourceServiceIntegrationTest {
     private Resource seedDirectoryMetadata(String name, Resource parent, Long userId) {
         Resource newResource = new Resource(name, ResourceType.DIRECTORY, null, parent, userId, null);
         return resourceRepository.save(newResource);
+    }
+
+    private Resource seedS3File(String name, Long size, Resource parent, Long userId) {
+        Resource resource = seedFileMetadata(name, size, parent, userId);
+        byte[] content = new byte[Math.toIntExact(size)];
+        InputStream inputStream = new ByteArrayInputStream(content);
+
+        s3Repository.putObject(s3Properties.buckets().userFiles(), resource.getObjectKey(), inputStream, resource.getSize());
+
+        return resource;
     }
 
     private void cleanBucket(String bucketName) {
