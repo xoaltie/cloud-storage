@@ -2,6 +2,7 @@ package com.github.xoaltie.cloudstorage.repository;
 
 import com.github.xoaltie.cloudstorage.exception.S3Exception;
 import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
@@ -77,6 +78,19 @@ public class MinioS3Repository implements S3Repository {
             );
         } catch (MinioException | IllegalStateException e) {
             throw new S3Exception("Failed to put object '%s' in bucket '%s'".formatted(objectName, bucketName), e);
+        }
+    }
+
+    @Override
+    public InputStream getObject(String bucketName, String objectName) {
+        try {
+            return minioClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucketName)
+                            .object(objectName)
+                            .build());
+        } catch (MinioException e) {
+            throw new S3Exception("Failed to get object '%s' in bucket '%s'".formatted(objectName, bucketName), e);
         }
     }
 

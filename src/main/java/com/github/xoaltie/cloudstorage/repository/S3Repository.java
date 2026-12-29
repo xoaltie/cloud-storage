@@ -10,6 +10,8 @@ public interface S3Repository {
 
     void putObject(String bucketName, String objectName, InputStream stream, Long size);
 
+    InputStream getObject(String bucketName, String objectName);
+
     void removeObject(String bucketName, String objectName);
 
     void removeObjects(String bucketName, List<String> objectNames);

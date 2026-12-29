@@ -1,6 +1,7 @@
 package com.github.xoaltie.cloudstorage.service;
 
 import com.github.xoaltie.cloudstorage.config.S3Properties;
+import com.github.xoaltie.cloudstorage.dto.response.ResourceDownloadResponseDto;
 import com.github.xoaltie.cloudstorage.dto.response.ResourceResponseDto;
 import com.github.xoaltie.cloudstorage.entity.Resource;
 import com.github.xoaltie.cloudstorage.entity.ResourceType;
@@ -11,6 +12,7 @@ import com.github.xoaltie.cloudstorage.mapper.ResourceMapper;
 import com.github.xoaltie.cloudstorage.repository.ResourceRepository;
 import com.github.xoaltie.cloudstorage.repository.S3Repository;
 import com.github.xoaltie.cloudstorage.util.DatabaseExceptionUtils;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +20,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -25,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 @Service
 public class ResourceService {
@@ -257,6 +264,78 @@ public class ResourceService {
         List<String> objectKeys = resourceRepository.findSubtreeObjectKeys(userId, resource.getId());
         resourceRepository.delete(resource);
         s3Repository.removeObjects(bucketName, objectKeys);
+    }
+
+    @Transactional(readOnly = true)
+    public ResourceDownloadResponseDto download(Long userId, String path) {
+        Objects.requireNonNull(userId, "User id must not be null");
+        Objects.requireNonNull(path, "Path must not be null");
+
+        String[] pathSegments = path.split("/");
+        if (pathSegments.length == 0) {
+            throw new InvalidResourcePathException("Path '%s' has an invalid format".formatted(path));
+        }
+
+        Resource resource = resourceRepository.findResource(userId, pathSegments)
+                .orElseThrow(() -> new ResourceNotFoundException("Resource '%s' not found".formatted(path)));
+
+        if (resource.getType() == ResourceType.FILE) {
+            InputStream stream = s3Repository.getObject(bucketName, resource.getObjectKey());
+            return new ResourceDownloadResponseDto(
+                    resource.getName(),
+                    new InputStreamResource(stream)
+            );
+        }
+
+        Path tempZip;
+        List<Resource> subtreeResources = resourceRepository.findSubtreeResources(userId, resource.getId());
+        Map<Long, String> prefixes = new HashMap<>();
+        try {
+            tempZip = Files.createTempFile("archive-", ".zip");
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tempZip))) {
+            prefixes.put(resource.getId(), resource.getName() + "/");
+            ZipEntry entry = new ZipEntry(resource.getName() + "/");
+            zos.putNextEntry(entry);
+            zos.closeEntry();
+
+            for (Resource subtreeResource : subtreeResources) {
+                if (subtreeResource.getType() == ResourceType.FILE) {
+                    try (InputStream stream = s3Repository.getObject(bucketName, subtreeResource.getObjectKey())) {
+                        entry = new ZipEntry(prefixes.get(subtreeResource.getParent().getId()) + subtreeResource.getName());
+                        zos.putNextEntry(entry);
+                        stream.transferTo(zos);
+                        zos.closeEntry();
+                    }
+                } else {
+                    prefixes.put(subtreeResource.getId(), prefixes.get(subtreeResource.getParent().getId()) + subtreeResource.getName() + "/");
+                    entry = new ZipEntry(prefixes.get(subtreeResource.getParent().getId()) + subtreeResource.getName() + "/");
+                    zos.putNextEntry(entry);
+                    zos.closeEntry();
+                }
+            }
+        } catch (IOException e) {
+            try {
+                Files.delete(tempZip);
+            } catch (IOException ex) {
+                throw new RuntimeException(ex);
+            }
+            throw new RuntimeException(e);
+        }
+
+        InputStream stream;
+        try {
+            stream = Files.newInputStream(tempZip, StandardOpenOption.DELETE_ON_CLOSE);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+
+        return new ResourceDownloadResponseDto(
+                resource.getName() + ".zip",
+                new InputStreamResource(stream)
+        );
     }
 
     private String normalizeDirectoryPath(String path) {
