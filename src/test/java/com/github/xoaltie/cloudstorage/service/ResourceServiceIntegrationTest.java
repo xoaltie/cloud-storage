@@ -32,10 +32,14 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.StreamSupport;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -651,6 +655,114 @@ class ResourceServiceIntegrationTest {
                     .toList();
 
             assertThat(s3ObjectKeys).doesNotContainAnyElementsOf(fileObjectKeys);
+        }
+    }
+
+    @Nested
+    class Download {
+        @Test
+        void shouldThrowInvalidResourcePathExceptionWhenPathIsRoot() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+
+            assertThatThrownBy(() -> service.download(userId, "/")).isInstanceOf(InvalidResourcePathException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceDoesNotExist() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+
+            assertThatThrownBy(() -> service.download(userId, "folder/")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldThrowResourceNotFoundExceptionWhenResourceBelongsToAnotherUser() {
+            Long firstUserId = seedUser();
+            seedResourcesMetadata(firstUserId);
+            Long secondUserId = seedUser();
+            seedFileMetadata("testfile.txt", 1L, null, secondUserId);
+
+            assertThatThrownBy(() -> service.download(firstUserId, "testfile.txt")).isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldDownloadFile() {
+            Long userId = seedUser();
+            String filename = "testfile.txt";
+            seedS3File(filename, 1L, null, userId);
+            byte[] expectedContent = new byte[1];
+
+            assertThat(service.download(userId, filename)).satisfies(actualDto -> {
+                        assertThat(actualDto.filename()).isEqualTo(filename);
+
+                        byte[] actualContent;
+                        try (InputStream is = actualDto.resource().getInputStream()) {
+                            actualContent = is.readAllBytes();
+                        }
+                        assertThat(actualContent).isEqualTo(expectedContent);
+                    }
+            );
+        }
+
+        @Test
+        void shouldDownloadEmptyDirectory() {
+            Long userId = seedUser();
+            seedResourcesMetadata(userId);
+            String filename = "Personal.zip";
+            Map<String, byte[]> expectedEntries = Map.of("Personal/", new byte[0]);
+
+            assertThat(service.download(userId, "documents/personal/")).satisfies(actualDto -> {
+                assertThat(actualDto.filename()).isEqualTo(filename);
+
+                Map<String, byte[]> actualEntries = new HashMap<>();
+                try (ZipInputStream zis = new ZipInputStream(actualDto.resource().getInputStream())) {
+                    ZipEntry entry;
+                    while ((entry = zis.getNextEntry()) != null) {
+                        actualEntries.put(entry.getName(), zis.readAllBytes());
+                    }
+                }
+
+                assertThat(actualEntries).containsOnlyKeys(expectedEntries.keySet());
+                for (Map.Entry<String, byte[]> entry : expectedEntries.entrySet()) {
+                    assertThat(actualEntries.get(entry.getKey())).isEqualTo(entry.getValue());
+                }
+            });
+        }
+
+        @Test
+        void shouldDownloadDirectory() {
+            Long userId = seedUser();
+            String filename = "folder.zip";
+            Resource folder = seedDirectoryMetadata("folder", null, userId);
+            seedS3File("1.txt", 1L, folder, userId);
+            Resource folder2 = seedDirectoryMetadata("folder2", folder, userId);
+            seedDirectoryMetadata("folder3", folder2, userId);
+            seedS3File("2.txt", 1L, folder2, userId);
+            Map<String, byte[]> expectedEntries = Map.of(
+                    "folder/", new byte[0],
+                    "folder/1.txt", new byte[1],
+                    "folder/folder2/", new byte[0],
+                    "folder/folder2/folder3/", new byte[0],
+                    "folder/folder2/2.txt", new byte[1]
+            );
+
+            assertThat(service.download(userId, "folder/")).satisfies(actualDto -> {
+                assertThat(actualDto.filename()).isEqualTo(filename);
+
+                Map<String, byte[]> actualEntries = new HashMap<>();
+                try (ZipInputStream zis = new ZipInputStream(actualDto.resource().getInputStream())) {
+                    ZipEntry entry;
+                    while ((entry = zis.getNextEntry()) != null) {
+                        actualEntries.put(entry.getName(), zis.readAllBytes());
+                    }
+                }
+
+                assertThat(actualEntries).containsOnlyKeys(expectedEntries.keySet());
+                for (Map.Entry<String, byte[]> entry : expectedEntries.entrySet()) {
+                    assertThat(actualEntries.get(entry.getKey())).isEqualTo(entry.getValue());
+                }
+            });
         }
     }
 
